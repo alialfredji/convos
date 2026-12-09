@@ -9,7 +9,15 @@ export interface Session {
   end: number; // epoch ms of last activity
   msgCount: number; // user + assistant turns
   file: string; // path to the transcript on disk
+  entrypoint?: string; // how the tool was launched, when it records it (claude: cli, orca, sdk-cli…)
+  origin?: Origin; // where the session was started; set by origin.ts after indexing
+  appSessionId?: string; // the desktop app's own id (claude desktop: local_<uuid>)
+  appLink?: string; // URL that opens this session in the desktop app (claude://…)
 }
+
+// Where a session was started, so a launcher can reopen it in the same place.
+// "automation" = headless runs (claude -p, SDK), hidden by default.
+export type Origin = "terminal" | "orca" | "desktop" | "vscode" | "automation";
 
 // One conversation turn, used to render the picker preview.
 export interface ToolCall {

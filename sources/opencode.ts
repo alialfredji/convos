@@ -10,7 +10,34 @@ import type { Session, Source, ResumePlan, Turn } from "./types.ts";
 const DB_PATH = join(homedir(), ".local", "share", "opencode", "opencode.db");
 
 function open(): Database {
-  return new Database(DB_PATH, { readonly: true });
+  const db = new Database(DB_PATH, { readonly: true });
+  // OpenCode (or another convos) may hold the file; wait rather than fail.
+  db.exec("PRAGMA busy_timeout = 5000;");
+  return db;
+}
+
+// Run a read against the OpenCode DB. Several convos processes reading at once
+// can still see "database is locked" while SQLite rebuilds the WAL index, so
+// retry a few times, then give up quietly: an OpenCode hiccup must never break
+// listing or showing Claude sessions.
+function withDb<T>(fallback: T, fn: (db: Database) => T): T {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    let db: Database | undefined;
+    try {
+      db = open();
+      return fn(db);
+    } catch (e) {
+      const msg = (e as Error).message || "";
+      if (!/locked|busy/i.test(msg) || attempt === 3) {
+        process.stderr.write(`[convos] opencode skipped: ${msg}\n`);
+        return fallback;
+      }
+      Bun.sleepSync(50 * (attempt + 1));
+    } finally {
+      db?.close();
+    }
+  }
+  return fallback;
 }
 
 function clean(text: string): string {
@@ -25,13 +52,7 @@ export const opencode: Source = {
   },
 
   scan(): Session[] {
-    let db: Database;
-    try {
-      db = open();
-    } catch {
-      return [];
-    }
-    try {
+    return withDb<Session[]>([], (db) => {
       // parent_id IS NULL → top-level conversations only (children are subagent
       // sessions, excluded like subagent sidechains in the other sources).
       const rows = db
@@ -65,9 +86,7 @@ export const opencode: Source = {
         msgCount: counts.get(r.id) ?? 0,
         file: DB_PATH,
       }));
-    } finally {
-      db.close();
-    }
+    });
   },
 
   resume(s: Session): ResumePlan {
@@ -80,13 +99,7 @@ export const opencode: Source = {
   },
 
   transcript(s: Session): Turn[] {
-    let db: Database;
-    try {
-      db = open();
-    } catch {
-      return [];
-    }
-    try {
+    return withDb<Turn[]>([], (db) => {
       const msgs = db
         .query("SELECT id, data FROM message WHERE session_id = ? ORDER BY time_created")
         .all(s.id) as Array<{ id: string; data: string }>;
@@ -121,9 +134,7 @@ export const opencode: Source = {
         if (cleaned) turns.push({ role, text: cleaned });
       }
       return turns;
-    } finally {
-      db.close();
-    }
+    });
   },
 };
 

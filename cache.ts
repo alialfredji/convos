@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync, mkdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { assignOrigins } from "./origin.ts";
 import { SOURCES } from "./sources/index.ts";
 import type { Session } from "./sources/types.ts";
 
@@ -78,6 +79,9 @@ export function buildIndex(): Session[] {
     console.error(`[convos] indexed ${sessions.length} sessions (${reparsed} reparsed, ${bulk.length} bulk)`);
   }
 
+  // Origin depends on the desktop app's session files, which change on their
+  // own, so it is worked out fresh on every run instead of being cached.
+  assignOrigins(sessions);
   return sessions.sort((a, b) => b.end - a.end); // most recent first
 }
 

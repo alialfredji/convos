@@ -41,6 +41,11 @@ export const claude: Source = {
     return existsSync(PROJECTS);
   },
 
+  // Bump when parse() starts reading new fields, so cached sessions refresh.
+  cacheKey() {
+    return "claude-v2-entrypoint";
+  },
+
   files() {
     if (!existsSync(PROJECTS)) return [];
     const out: string[] = [];
@@ -73,6 +78,7 @@ export const claude: Source = {
     let title = "";
     let firstPrompt = "";
     let id = "";
+    let entrypoint = "";
     let min = Infinity;
     let max = 0;
     let msgCount = 0;
@@ -88,6 +94,7 @@ export const claude: Source = {
 
       if (!id && o.sessionId) id = o.sessionId;
       if (!cwd && o.cwd) cwd = o.cwd;
+      if (!entrypoint && typeof o.entrypoint === "string") entrypoint = o.entrypoint;
       if (o.type === "ai-title" && o.aiTitle) title = o.aiTitle;
 
       if (o.timestamp) {
@@ -126,6 +133,7 @@ export const claude: Source = {
       end,
       msgCount,
       file,
+      ...(entrypoint ? { entrypoint } : {}),
     };
   },
 

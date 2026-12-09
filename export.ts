@@ -33,6 +33,10 @@ export interface SessionSummary {
   msgCount: number;
   file: string;
   durationMs: number;
+  origin?: string;
+  entrypoint?: string;
+  appSessionId?: string;
+  appLink?: string;
 }
 
 export interface SessionExport extends SessionSummary {
@@ -64,10 +68,17 @@ export function sessionSummary(s: Session): SessionSummary {
     msgCount: s.msgCount,
     file: s.file,
     durationMs: Math.max(0, s.end - s.start),
+    ...(s.origin ? { origin: s.origin } : {}),
+    ...(s.entrypoint ? { entrypoint: s.entrypoint } : {}),
+    ...(s.appSessionId ? { appSessionId: s.appSessionId } : {}),
+    ...(s.appLink ? { appLink: s.appLink } : {}),
   };
 }
 
-export function sessionExport(s: Session, opts: { transcript?: boolean } = {}): SessionExport {
+export function sessionExport(
+  s: Session,
+  opts: { transcript?: boolean; tail?: number } = {}
+): SessionExport {
   const src = sourceByName(s.tool);
   const resume = src ? src.resume(s) : { argv: [], shell: "" };
   const out: SessionExport = {
@@ -75,7 +86,8 @@ export function sessionExport(s: Session, opts: { transcript?: boolean } = {}): 
     resume: { argv: resume.argv, shell: resume.shell },
   };
   if (opts.transcript) {
-    out.transcript = src?.transcript?.(s) ?? [];
+    const turns = src?.transcript?.(s) ?? [];
+    out.transcript = opts.tail && opts.tail > 0 ? turns.slice(-opts.tail) : turns;
   }
   return out;
 }
