@@ -25,7 +25,10 @@ convos                 open the interactive picker (default)
 convos list            print a plain table (scriptable)
 convos show <id>       print one session (metadata + optional transcript)
 convos export          dump many sessions as JSON (for agent review)
+convos search <text>   full-text search inside conversations (JSON, for launchers)
 convos resume <id>     resume one session by id (useful for testing)
+convos --all           include headless runs (claude -p, SDK, evals); hidden by default
+convos --origin desktop  only sessions started in: terminal, orca, desktop, vscode, automation
 convos --today         only today's conversations
 convos --week          conversations from the last 7 days
 convos --since <time>  e.g. 7d, 24h, or 2026-06-21

@@ -38,6 +38,16 @@ convos list --since 7d --tool cursor --compact
 
 Returns minimal JSON: `id`, `tool`, `dir`, `title`, `msgs`, `end`, `prompt` — no file paths, resume commands, or timestamps in ms.
 
+Script and SDK runs (`claude -p`, Agent SDK) are hidden by default. Add `--all` to include them, or `--origin terminal|orca|desktop|vscode|automation` to keep one place.
+
+To find a session by what was said inside it:
+
+```sh
+convos search "sprint plan" --limit 10
+```
+
+Returns JSON `{count, hits}`; each hit has the session fields plus `snippet` and `score`.
+
 ### 2. Pull one session (digest)
 
 ```sh

@@ -60,6 +60,12 @@ function pad(s: string, n: number): string {
 // ── filtering ────────────────────────────────────────────────────────────────
 function applyFilters(sessions: Session[], args: Record<string, string | boolean>): Session[] {
   let out = sessions;
+  // Headless runs (claude -p, SDK scripts, evals) are noise when looking for a
+  // conversation to go back to. --all brings them back.
+  if (!args.all) out = out.filter((s) => s.origin !== "automation");
+  if (typeof args.origin === "string") {
+    out = out.filter((s) => s.origin === args.origin);
+  }
   if (args.today) {
     const start = new Date();
     start.setHours(0, 0, 0, 0);
@@ -198,7 +204,8 @@ function showSession(s: Session, flags: Record<string, string | boolean>): void 
     return;
   }
   if (flags.json) {
-    console.log(JSON.stringify(sessionExport(s, { transcript: withTranscript }), null, 2));
+    const tail = typeof flags.tail === "string" ? Number(flags.tail) : undefined;
+    console.log(JSON.stringify(sessionExport(s, { transcript: withTranscript, tail }), null, 2));
     return;
   }
 
@@ -449,6 +456,7 @@ USAGE
   convos list                 print a plain table (scriptable)
   convos show <id>            print one session (metadata, optional transcript)
   convos export               dump many sessions as JSON (for agent review)
+  convos search <text>        full-text search inside conversations (JSON)
   convos resume <id>          resume one session by id (for testing)
   convos --version            print the installed convos version
 
@@ -460,6 +468,8 @@ FILTERS  (list, export, and the picker)
   --dir <substr>              only conversations from matching directories
   --tool <name>               only one tool (e.g. claude, cursor)
   --limit <n>                 cap results (most recent first)
+  --origin <where>            only sessions started in: terminal, orca, desktop, vscode, automation
+  --all                       include headless runs (claude -p, SDK scripts, evals); hidden by default
 
 OUTPUT  (for scripts and AI agents)
   convos list --json          session catalog with ids and timestamps
@@ -468,6 +478,10 @@ OUTPUT  (for scripts and AI agents)
   convos show <id> --json     one session as JSON
   convos show <id> --transcript
                               include full conversation turns
+  convos show <id> --json --transcript --tail 4
+                              only the last 4 turns (fast preview)
+  convos search "deploy" --json --no-refresh
+                              full-text hits with snippets; --no-refresh skips re-indexing
   convos export --week --json --transcript
                               batch export for retrospective review
 
@@ -523,25 +537,64 @@ if (flags.version || cmd === "version") {
   process.exit(0);
 }
 
-// Hidden: full-text search inside conversations (the picker's content mode).
-// Lazily imports ./search.ts so that a missing search module never breaks the
-// metadata commands (list/_rows/pick) — only this path requires it.
-if (cmd === "_search") {
-  const query = positional.join(" ").trim();
+// Full-text search, scoped like list/export. Hits from the search db are swapped
+// for the live index entry, so origin is current and hidden sessions stay hidden.
+async function contentSearch(query: string, flags: Record<string, string | boolean>): Promise<SearchHit[]> {
   const { refreshSearchIndex, searchSessions } = await import("./search.ts");
+  const live = applyFilters(buildIndex(), { ...flags, limit: false });
+  const byId = new Map(live.map((s) => [s.id, s]));
   const opts: { tool?: string; dir?: string; since?: number; until?: number; limit?: number } = {};
   if (typeof flags.tool === "string") opts.tool = flags.tool;
   if (typeof flags.dir === "string") opts.dir = flags.dir;
   if (typeof flags.since === "string") opts.since = parseTimeArg(flags.since);
   if (typeof flags.until === "string") opts.until = parseTimeArg(flags.until);
-  if (typeof flags.limit === "string") {
-    const n = Number(flags.limit);
-    if (Number.isFinite(n) && n > 0) opts.limit = n;
+  const limit = typeof flags.limit === "string" ? Number(flags.limit) : 50;
+  // Ask for extra so filtering out hidden sessions still leaves `limit` hits.
+  opts.limit = (Number.isFinite(limit) && limit > 0 ? limit : 50) * 3;
+  // Refresh on entry / direct use; per-keystroke callers pass --no-refresh to
+  // stay fast. An empty query returns recent conversations.
+  if (!flags["no-refresh"]) {
+    // Another convos may be writing the index right now. Searching the index as
+    // it is beats failing; the next refresh picks up what was missed.
+    try {
+      refreshSearchIndex(live);
+    } catch (e) {
+      process.stderr.write(`[convos] search index not refreshed: ${(e as Error).message}\n`);
+    }
   }
-  // Refresh on entry / direct use; the picker's per-keystroke reload passes
-  // --no-refresh to stay fast. An empty query returns recent conversations.
-  if (!flags["no-refresh"]) refreshSearchIndex();
-  for (const hit of searchSessions(query, opts)) console.log(searchRow(hit));
+  const hits: SearchHit[] = [];
+  for (const hit of searchSessions(query, opts)) {
+    const s = byId.get(hit.session.id);
+    if (s) hits.push({ ...hit, session: s });
+    if (hits.length >= opts.limit / 3) break;
+  }
+  return hits;
+}
+
+// Hidden: full-text search inside conversations (the picker's content mode).
+// Lazily imports ./search.ts so that a missing search module never breaks the
+// metadata commands (list/_rows/pick) — only this path requires it.
+if (cmd === "_search") {
+  const query = positional.join(" ").trim();
+  for (const hit of await contentSearch(query, flags)) console.log(searchRow(hit));
+  process.exit(0);
+}
+
+// Public: full-text search for scripts and launchers (Raycast). JSON out.
+if (cmd === "search") {
+  const query = positional.join(" ").trim();
+  const hits = await contentSearch(query, flags);
+  console.log(
+    JSON.stringify({
+      count: hits.length,
+      hits: hits.map((h) => ({
+        ...sessionSummary(h.session),
+        // The FTS snippet marks matches with terminal bold codes; JSON gets plain text.
+        snippet: h.snippet.replace(/\x1b\[[0-9;]*m/g, ""),
+        score: h.score,
+      })),
+    })
+  );
   process.exit(0);
 }
 

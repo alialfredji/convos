@@ -33,6 +33,10 @@ export class SearchIndex {
   constructor(path: string) {
     mkdirSync(dirname(path), { recursive: true });
     this.db = new Database(path);
+    // Several convos processes can touch the index at once (a Raycast search per
+    // keystroke, the picker, a terminal run). Wait for the lock instead of
+    // failing with "database is locked".
+    this.db.exec("PRAGMA busy_timeout = 15000;");
     this.db.exec("PRAGMA journal_mode = WAL;");
     this.init();
   }
@@ -159,7 +163,7 @@ export class SearchIndex {
       }
     });
 
-    run();
+    run.immediate(); // take the write lock up front so busy_timeout applies
     return stale.length;
   }
 
